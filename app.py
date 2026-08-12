@@ -1,102 +1,196 @@
-import os, json, joblib
+import os
+import json
+import joblib
 import pandas as pd
 import streamlit as st
 from openai import OpenAI
 
-st.set_page_config(page_title='Riesgo actuarial', layout='centered')
-st.title('Predicción de riesgo actuarial-JOSE LUIS DOMINGUEZ-PTI-0620')
+st.set_page_config(
+    page_title="Riesgo actuarial",
+    layout="centered"
+)
+
+st.title("Predicción de riesgo actuarial-JOSE LUIS DOMINGUEZ-PTI-0620")
+
 
 @st.cache_resource
 def cargar_modelo():
-    pkl = 'kmeans_riesgo_actuarial.pkl' if os.path.exists('kmeans_riesgo_actuarial.pkl') else 'kmeans_riesgo_actuarial(2).pkl'
-    meta = 'model_metadata.json' if os.path.exists('model_metadata.json') else 'model_metadata(2).json'
-    
+    pkl = (
+        "kmeans_riesgo_actuarial.pkl"
+        if os.path.exists("kmeans_riesgo_actuarial.pkl")
+        else "kmeans_riesgo_actuarial(2).pkl"
+    )
+
+    meta = (
+        "model_metadata.json"
+        if os.path.exists("model_metadata.json")
+        else "model_metadata(2).json"
+    )
+
     modelo = joblib.load(pkl)
 
-    with open(meta, encoding='utf-8') as f:
+    with open(meta, encoding="utf-8") as f:
         metadata = json.load(f)
 
     return modelo, metadata
 
+
 @st.cache_data
 def cargar_base():
-    csv = 'insurance.csv' if os.path.exists('insurance.csv') else 'insurance(2).csv'
+    csv = (
+        "insurance.csv"
+        if os.path.exists("insurance.csv")
+        else "insurance(2).csv"
+    )
+
     return pd.read_csv(csv)
 
+
+# Cargar modelo y metadata
 modelo, metadata = cargar_modelo()
 df = cargar_base()
 
-mapa = {int(k): v for k, v in metadata['mapa_riesgo'].items()}
 
-st.caption(metadata['nombre_modelo'])
+# Mapa de riesgo
+mapa = {
+    int(k): v
+    for k, v in metadata["kmeans"]["mapa_riesgo"].items()
+}
 
-with st.form('datos'):
+
+# Información del modelo
+st.caption(metadata["proyecto"])
+
+
+with st.form("datos"):
 
     col1, col2 = st.columns(2)
 
-    age = col1.number_input('Edad', 18, 100, 35)
-    sex = col2.selectbox('Sexo', sorted(df['sex'].unique()))
-
-    bmi = col1.number_input('BMI', 10.0, 60.0, 28.0)
-    children = col2.number_input('Hijos', 0, 10, 1)
-
-    smoker = col1.selectbox('Fumador', sorted(df['smoker'].unique()))
-    region = col2.selectbox('Región', sorted(df['region'].unique()))
-
-    charges = st.number_input(
-        'Cargos médicos estimados',
-        0.0,
-        100000.0,
-        12000.0
+    age = col1.number_input(
+        "Edad",
+        min_value=18,
+        max_value=100,
+        value=35
     )
 
-    enviar = st.form_submit_button('Evaluar')
+    sex = col2.selectbox(
+        "Sexo",
+        sorted(df["sex"].unique())
+    )
+
+    bmi = col1.number_input(
+        "BMI",
+        min_value=10.0,
+        max_value=60.0,
+        value=28.0
+    )
+
+    children = col2.number_input(
+        "Hijos",
+        min_value=0,
+        max_value=10,
+        value=1
+    )
+
+    smoker = col1.selectbox(
+        "Fumador",
+        sorted(df["smoker"].unique())
+    )
+
+    region = col2.selectbox(
+        "Región",
+        sorted(df["region"].unique())
+    )
+
+    charges = st.number_input(
+        "Cargos médicos estimados",
+        min_value=0.0,
+        max_value=100000.0,
+        value=12000.0
+    )
+
+    enviar = st.form_submit_button("Evaluar")
+
 
 if enviar:
 
+    # Crear datos del cliente
     cliente = pd.DataFrame([{
-        'age': age,
-        'sex': sex,
-        'bmi': bmi,
-        'children': children,
-        'smoker': smoker,
-        'region': region,
-        'charges': charges
+        "age": age,
+        "bmi": bmi,
+        "children": children,
+        "charges": charges,
+        "sex": sex,
+        "smoker": smoker,
+        "region": region
     }])
 
-    cluster = int(modelo.predict(cliente)[0])
+    # Mantener exactamente el orden de las features
+    # utilizado por K-means según el metadata
+    cliente = cliente[
+        [
+            "age",
+            "bmi",
+            "children",
+            "charges",
+            "sex",
+            "smoker",
+            "region"
+        ]
+    ]
 
-    riesgo = mapa.get(cluster, 'No definido')
+    try:
 
-    st.subheader(f'Riesgo actuarial: {riesgo}')
-    st.write(f'Cluster asignado: {cluster}')
+        # Predicción
+        cluster = int(modelo.predict(cliente)[0])
 
+        # Obtener nivel de riesgo
+        riesgo = mapa.get(cluster, "No definido")
+
+        st.subheader(f"Riesgo actuarial: {riesgo}")
+
+        st.write(f"Cluster asignado: {cluster}")
+
+    except Exception as e:
+
+        st.error(
+            f"Error al realizar la predicción: {e}"
+        )
+
+        st.stop()
+
+
+    # API KEY de Groq
     api_key = st.secrets.get(
-        'GROQ_API_KEY',
-        os.getenv('GROQ_API_KEY', '')
+        "GROQ_API_KEY",
+        os.getenv("GROQ_API_KEY", "")
     )
+
 
     if api_key:
 
-        prompt = f'''
-        Actúa como analista actuarial.
+        prompt = f"""
+Actúa como analista actuarial.
 
-        Explica brevemente el resultado y brinda
-        3 recomendaciones prudentes.
+Explica brevemente el resultado de la clasificación
+y brinda 3 recomendaciones prudentes.
 
-        Datos:
-        edad={age}
-        sexo={sex}
-        bmi={bmi}
-        hijos={children}
-        fumador={smoker}
-        región={region}
-        cargos={charges}
+Datos del cliente:
 
-        Resultado:
-        cluster={cluster}
-        riesgo={riesgo}
-        '''
+Edad: {age}
+Sexo: {sex}
+BMI: {bmi}
+Hijos: {children}
+Fumador: {smoker}
+Región: {region}
+Cargos médicos estimados: {charges}
+
+Resultado:
+
+Cluster: {cluster}
+Riesgo actuarial: {riesgo}
+"""
+
 
         try:
 
@@ -110,7 +204,12 @@ if enviar:
                 messages=[
                     {
                         "role": "system",
-                        "content": "Eres un asesor actuarial profesional."
+                        "content": (
+                            "Eres un asesor actuarial profesional. "
+                            "Explica los resultados de forma clara "
+                            "y prudente. No presentes la clasificación "
+                            "como un diagnóstico médico."
+                        )
                     },
                     {
                         "role": "user",
@@ -125,17 +224,20 @@ if enviar:
 
         except Exception as e:
 
-            st.warning(f'Error con Groq: {e}')
+            st.warning(
+                f"Error con Groq: {e}"
+            )
 
     else:
 
         st.warning(
-            'Agregue GROQ_API_KEY en los secretos de Streamlit.'
+            "Agregue GROQ_API_KEY en los secretos de Streamlit."
         )
+
 
 st.divider()
 
-st.write('Vista rápida de la base principal')
+st.write("Vista rápida de la base principal")
 
 st.dataframe(
     df.head(20),
